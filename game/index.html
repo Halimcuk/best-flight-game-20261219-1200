@@ -1,0 +1,1042 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KAPUAS MEDIC 1979 — 12 sorties, 24 river stages, 4 monsoon fronts, 18 refits, 20 feats, 6 named Kapuas towns</title>
+<style>
+  html,body{margin:0;padding:0;background:#07140f;height:100%;overflow:hidden;font-family:Verdana,Geneva,sans-serif}
+  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 40%,#123524 0%,#07140f 70%)}
+  canvas{display:block;width:min(100vw,177.78vh);height:min(56.25vw,100vh);box-shadow:0 0 60px rgba(0,0,0,.7);cursor:crosshair}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game" width="1280" height="720"></canvas></div>
+<script>
+'use strict';
+/* =====================================================================
+   KAPUAS MEDIC 1979
+   Fly quinine, vaccine, blood and a midwife up the Kapuas River, West
+   Kalimantan, through 12 sorties and 24 river stages, past 4 monsoon
+   fronts, choosing from 18 refits, earning 20 feats, serving 6 named
+   river towns, before the Sintang flood gauge hits 9.40 m.
+   One static file. Canvas 2D. Keyboard + mouse. Procedural WebAudio.
+   No network, no CDN, no external assets.
+   ===================================================================== */
+const W = 1280, H = 720;
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const params = new URLSearchParams(location.search);
+const SHOT = params.get('shot') || '';          // cover | title | storm | refit
+const SEED = parseInt(params.get('seed') || '1979', 10);
+
+/* ---------------- deterministic random (seeded, screenshot-safe) ---- */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}}
+function hashRand(n){let x=Math.sin(n*127.1+SEED*0.37)*43758.5453;return x-Math.floor(x);}
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,t)=>a+(b-a)*t;
+
+/* ---------------- the six named Kapuas towns ------------------------ */
+const TOWNS = [
+  { name:'Tayan',      km:0,   pop:4200,  dock:'Tayan timber jetty',      ailment:'malaria fever in the longhouse' },
+  { name:'Meliau',     km:86,  pop:3100,  dock:'Meliau rubber wharf',     ailment:'a breech birth at dusk' },
+  { name:'Sanggau',    km:164, pop:12800, dock:'Sanggau hospital pontoon',ailment:'dengue ward out of quinine' },
+  { name:'Sekadau',    km:248, pop:5600,  dock:'Sekadau market steps',    ailment:'snakebite, antivenom gone' },
+  { name:'Sintang',    km:362, pop:18900, dock:'Sintang flood-gauge pier',ailment:'the gauge house itself is drowning' },
+  { name:'Putussibau', km:470, pop:7400,  dock:'Putussibau headwater strip',ailment:'measles in three villages' },
+];
+
+/* ---------------- cargo: what the medicine plane carries ------------ */
+const CARGO_TYPES = [
+  { id:'quinine', label:'QUININE',  kg:40, color:'#ffd23f', note:'40 kg quinine tablets, wax-sealed' },
+  { id:'vaccine', label:'VACCINE',  kg:18, color:'#7ee0ff', note:'18 kg vaccine in a kerosene icebox' },
+  { id:'blood',   label:'BLOOD',    kg:12, color:'#ff5a5a', note:'12 kg O-negative blood, handle flat' },
+  { id:'midwife', label:'MIDWIFE',  kg:55, color:'#ffb3e2', note:'Bidan Ratna herself, bag on her knees' },
+];
+
+/* ---------------- 4 monsoon fronts ---------------------------------- */
+const FRONTS = [
+  { name:'Front I — Landas Angin',   wind:14, rain:0.25, fog:0.10, lightning:0,   desc:'crosswind off the peat swamp' },
+  { name:'Front II — Hujan Lebat',   wind:22, rain:0.75, fog:0.30, lightning:0,   desc:'heavy rain, river turns to milk coffee' },
+  { name:'Front III — Kabut Asap',   wind:10, rain:0.15, fog:0.80, lightning:0,   desc:'smoke haze from ladang fires' },
+  { name:'Front IV — Petir Sintang', wind:30, rain:1.00, fog:0.45, lightning:1,   desc:'thunderheads over the flood gauge' },
+];
+
+/* ---------------- 12 sorties, each with a patient and a radio call -- */
+const SORTIES = [
+  { n:1,  from:'Tayan',   to:'Meliau',     cargo:'quinine', patient:'Pak Dullah, 61, shaking fever',      radio:'Sintang Tower: gauge 6.10 m, river kind today.' },
+  { n:2,  from:'Meliau',  to:'Sanggau',    cargo:'midwife', patient:'Ibu Sari, first child, breech',      radio:'Sintang Tower: Bidan Ratna is waiting on the wharf.' },
+  { n:3,  from:'Sanggau', to:'Sekadau',    cargo:'vaccine', patient:'214 schoolchildren, measles line',   radio:'Sintang Tower: icebox loaded, keep her level.' },
+  { n:4,  from:'Sekadau', to:'Sintang',    cargo:'blood',   patient:'Logger Anton, chainsaw cut',         radio:'Sintang Tower: gauge 7.05 m and climbing.' },
+  { n:5,  from:'Sintang', to:'Sekadau',    cargo:'quinine', patient:'Longhouse of 40, all feverish',      radio:'Sintang Tower: Front I is on the peat swamp.' },
+  { n:6,  from:'Sekadau', to:'Sanggau',    cargo:'vaccine', patient:'River clinic boat, cold chain broken',radio:'Sintang Tower: crosswind 14 knots at the bend.' },
+  { n:7,  from:'Sanggau', to:'Meliau',     cargo:'midwife', patient:'Twins expected before Friday',       radio:'Sintang Tower: Hujan Lebat is sitting on Meliau.' },
+  { n:8,  from:'Meliau',  to:'Tayan',      cargo:'blood',   patient:'Ferry hand crushed at the jetty',    radio:'Sintang Tower: gauge 7.90 m. Hurry, Kapuas Medic.' },
+  { n:9,  from:'Tayan',   to:'Sanggau',    cargo:'quinine', patient:'Dengue ward, second wave',           radio:'Sintang Tower: smoke haze north of Sanggau.' },
+  { n:10, from:'Sanggau', to:'Sintang',    cargo:'vaccine', patient:'Flood camp, 900 souls on the hill',  radio:'Sintang Tower: gauge 8.55 m. The pier is awash.' },
+  { n:11, from:'Sintang', to:'Putussibau', cargo:'midwife', patient:'Three villages, one midwife',        radio:'Sintang Tower: Petir Sintang is over the headwaters.' },
+  { n:12, from:'Putussibau',to:'Sintang',  cargo:'blood',   patient:'The gauge keeper himself, Pak Haji Umar', radio:'Sintang Tower: gauge 9.12 m. Bring him home before 9.40.' },
+];
+
+/* ---------------- 24 river stages (2 per sortie) -------------------- */
+const STAGES = [];
+(function buildStages(){
+  const bends = ['Batang Lupar bend','Kelingkang rapids','Nanga Pinoh mouth','Empangau shallows',
+    'Melawi confluence','Sekayam mouth','Tebidah logjam','Nanga Taman reach','Bika narrows',
+    'Sintang bridge piers','Kapuas Kecil fork','Tayan ferry crossing'];
+  for (let i=0;i<24;i++){
+    const s = SORTIES[Math.floor(i/2)];
+    STAGES.push({
+      n:i+1, sortie:s.n, leg:(i%2)+1,
+      name: bends[i%12] + (i>=12 ? ' (return)' : ''),
+      rings: 4 + (i%3),                       // 4..6 target rings
+      front: i<6 ? -1 : Math.min(3, Math.floor((i-6)/5)),  // fronts roll in
+      distanceKm: 38 + (i*7)%31,
+    });
+  }
+})();
+
+/* ---------------- 18 refits (choose 1 of 3 between sorties) --------- */
+const REFITS = [
+  { id:'tank',     name:'Long-range tank',    desc:'+35% fuel, +18 kg',            apply:g=>{g.fuelMax*=1.35;} },
+  { id:'pontoon',  name:'Light pontoons',     desc:'gentler water landings',       apply:g=>{g.landGrace+=0.5;} },
+  { id:'radio',    name:'Weather radio',      desc:'fronts hit 30% softer',        apply:g=>{g.frontSoft+=0.3;} },
+  { id:'lamp',     name:'Landing spotlight',  desc:'strip visible through rain',   apply:g=>{g.spotlight=true;} },
+  { id:'prop',     name:'Climb prop',         desc:'+12% climb, thirstier',        apply:g=>{g.climb*=1.12;} },
+  { id:'flaps',    name:'River flaps',        desc:'stall speed -15 km/h',         apply:g=>{g.stallSpeed-=15;} },
+  { id:'icebox',   name:'Bigger icebox',      desc:'vaccine sorties score double', apply:g=>{g.icebox=true;} },
+  { id:'winch',    name:'Cargo winch',        desc:'rings count from farther',     apply:g=>{g.ringGrace+=0.4;} },
+  { id:'struts',   name:'Braced struts',      desc:'survive one tree strike',      apply:g=>{g.armor+=1;} },
+  { id:'magneto',  name:'Spare magneto',      desc:'engine never coughs in rain',  apply:g=>{g.magneto=true;} },
+  { id:'compass',  name:'Gyro compass',      desc:'heading holds in haze',        apply:g=>{g.gyro=true;} },
+  { id:'seats',    name:'Stretcher rails',    desc:'blood sorties score double',   apply:g=>{g.stretcher=true;} },
+  { id:'charts',   name:'Annotated charts',   desc:'ring line drawn on the river', apply:g=>{g.charts=true;} },
+  { id:'pump',     name:'Bilge pump',         desc:'flood gauge rises 20% slower', apply:g=>{g.gaugeSlow+=0.2;} },
+  { id:'tires',    name:'Beach wheels',       desc:'sandbank landings allowed',    apply:g=>{g.beachWheels=true;} },
+  { id:'horn',     name:'River horn',         desc:'boats clear your strip',       apply:g=>{g.horn=true;} },
+  { id:'paint',    name:'Red-cross paint',    desc:'towns cheer: +score per town', apply:g=>{g.redCross=true;} },
+  { id:'kit',      name:'Surgical kit',       desc:'midwife sorties score double', apply:g=>{g.surgical=true;} },
+];
+
+/* ---------------- 20 feats ------------------------------------------ */
+const FEATS = [
+  'First Water Takeoff','Thread the Ring','Five Rings Straight','Greased Landing',
+  'Quinine Run','Icebox Intact','Blood on Time','Bidan Aboard','Front I Survivor',
+  'Rain Landing','Haze Navigator','Thunder Dodger','Gauge Watcher','Six Towns Served',
+  'Night Spotlight','No Scratch','Full Tank Home','River Rat','Headwater Hero',
+  'Before 9.40 Metres',
+];
+
+/* ---------------- radio chatter from Sintang Tower ------------------ */
+const RADIO_LINES = [
+  'Sintang Tower: Kapuas Medic, wind calm, gauge steady.',
+  'Sintang Tower: longboat traffic at the bend, keep left.',
+  'Sintang Tower: the clinic boat waves you through.',
+  'Sintang Tower: rain cell over Sekadau, ten minutes.',
+  'Sintang Tower: Pak Haji Umar reads the gauge every hour.',
+  'Sintang Tower: children on the jetty are counting your rings.',
+];
+/* ---------------- game state ---------------------------------------- */
+const G = {
+  mode:'title',            // title | flying | refit | win | loss
+  paused:false, t:0, scroll:0,
+  sortieIdx:0, stageIdx:0, score:0, ringsHit:0, ringsTotal:0,
+  alt:120, speed:148, heading:64, throttle:0.72, fuel:100, fuelMax:100,
+  bank:0, pitch:0, planeX:0, planeY:0, vy:0,
+  gauge:6.10,              // Sintang flood gauge, metres; loss at 9.40
+  progress:0,              // 0..1 through current stage
+  rings:[], stripAt:0.92, landed:false, crashMsg:'',
+  featsEarned:new Set(), refitsOwned:[], refitChoices:[],
+  fuelMaxBase:100, landGrace:1, frontSoft:0, spotlight:false, climb:1,
+  stallSpeed:78, icebox:false, ringGrace:1, armor:0, magneto:false,
+  gyro:false, stretcher:false, charts:false, gaugeSlow:0,
+  beachWheels:false, horn:false, redCross:false, surgical:false,
+  radioIdx:0, radioTimer:0, flash:0, townsServed:new Set(),
+  mouseX:null, mouseY:null, keys:{}, message:'', messageTimer:0,
+};
+function currentSortie(){ return SORTIES[G.sortieIdx]; }
+function currentStage(){ return STAGES[G.stageIdx]; }
+function currentFront(){
+  const f = currentStage().front;
+  return f>=0 ? FRONTS[f] : null;
+}
+function cargoOf(sortie){ return CARGO_TYPES.find(c=>c.id===sortie.cargo); }
+
+function setupStage(){
+  const st = currentStage();
+  G.progress = 0; G.landed = false;
+  G.rings = [];
+  for (let i=0;i<st.rings;i++){
+    G.rings.push({ at:0.14 + i*(0.68/st.rings), off:(hashRand(st.n*10+i)-0.5)*0.9,
+                   alt:70+hashRand(st.n*20+i)*160, hit:false, passed:false });
+  }
+  G.ringsTotal += st.rings;
+  G.alt = 90; G.speed = 132; G.throttle = 0.7; G.planeX = 0; G.vy = 0;
+  G.radioTimer = 6;
+}
+function startCampaign(){
+  G.sortieIdx = 0; G.stageIdx = 0; G.score = 0; G.ringsHit = 0; G.ringsTotal = 0;
+  G.gauge = 6.10; G.fuel = G.fuelMax; G.featsEarned = new Set();
+  G.refitsOwned = []; G.townsServed = new Set(); G.mode = 'flying';
+  setupStage(); say(currentSortie().radio);
+}
+function say(msg){ G.message = msg; G.messageTimer = 7; }
+function earnFeat(name){
+  if (!G.featsEarned.has(name) && FEATS.includes(name)){
+    G.featsEarned.add(name); G.score += 150; say('FEAT: ' + name + '  (+150)');
+    chime(880);
+  }
+}
+
+/* ---------------- procedural WebAudio (no files) -------------------- */
+let AC=null, engineOsc=null, engineGain=null;
+function ensureAudio(){
+  if (AC || SHOT) return;
+  try{
+    AC = new (window.AudioContext||window.webkitAudioContext)();
+    engineOsc = AC.createOscillator(); engineOsc.type='sawtooth';
+    const filt = AC.createBiquadFilter(); filt.type='lowpass'; filt.frequency.value=420;
+    engineGain = AC.createGain(); engineGain.gain.value=0.0;
+    engineOsc.connect(filt); filt.connect(engineGain); engineGain.connect(AC.destination);
+    engineOsc.start();
+  }catch(e){ AC=null; }
+}
+function chime(freq){
+  if (!AC) return;
+  const o=AC.createOscillator(), g=AC.createGain();
+  o.type='sine'; o.frequency.value=freq||660;
+  g.gain.setValueAtTime(0.12, AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime+0.5);
+  o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime+0.55);
+}
+function thud(){
+  if (!AC) return;
+  const o=AC.createOscillator(), g=AC.createGain();
+  o.type='triangle'; o.frequency.setValueAtTime(90,AC.currentTime);
+  o.frequency.exponentialRampToValueAtTime(38,AC.currentTime+0.4);
+  g.gain.setValueAtTime(0.25,AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+0.45);
+  o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime+0.5);
+}
+
+/* ---------------- input: keyboard + mouse --------------------------- */
+addEventListener('keydown', e=>{
+  G.keys[e.key.toLowerCase()] = true; ensureAudio();
+  if (e.key===' '||e.key.startsWith('Arrow')) e.preventDefault();
+  if (G.mode==='title' && (e.key==='Enter'||e.key===' ')) startCampaign();
+  else if ((G.mode==='win'||G.mode==='loss') && e.key==='Enter'){ G.mode='title'; }
+  else if (G.mode==='refit' && ['1','2','3'].includes(e.key)) pickRefit(+e.key-1);
+  else if (e.key.toLowerCase()==='p' && G.mode==='flying') G.paused=!G.paused;
+  else if (e.key.toLowerCase()==='r' && G.mode==='flying'){ setupStage(); say('Stage restarted from the water strip.'); }
+});
+addEventListener('keyup', e=>{ G.keys[e.key.toLowerCase()] = false; });
+cv.addEventListener('mousemove', e=>{
+  const r = cv.getBoundingClientRect();
+  G.mouseX = (e.clientX-r.left)/r.width; G.mouseY = (e.clientY-r.top)/r.height;
+});
+cv.addEventListener('click', e=>{
+  ensureAudio();
+  const r = cv.getBoundingClientRect();
+  const x=(e.clientX-r.left)/r.width*W, y=(e.clientY-r.top)/r.height*H;
+  if (G.mode==='title'){ if (x>425&&x<855&&y>594&&y<652) startCampaign(); }
+  else if (G.mode==='refit'){
+    for (let i=0;i<3;i++){ const bx=90+i*390;
+      if (x>bx&&x<bx+350&&y>300&&y<470) pickRefit(i); }
+  }
+  else if (G.mode==='win'||G.mode==='loss'){ G.mode='title'; }
+});
+
+/* ---------------- flight model -------------------------------------- */
+function updateFlight(dt){
+  const k = G.keys, front = currentFront();
+  let rollIn = 0, pitchIn = 0;
+  if (k['a']||k['arrowleft']) rollIn -= 1;
+  if (k['d']||k['arrowright']) rollIn += 1;
+  if (k['w']||k['arrowup']) pitchIn -= 1;      // nose down toward river
+  if (k['s']||k['arrowdown']) pitchIn += 1;    // pull up
+  if (G.mouseX!==null && !rollIn && !pitchIn){
+    rollIn = clamp((G.mouseX-0.5)*2.4,-1,1);
+    pitchIn = clamp((0.45-G.mouseY)*2.0,-1,1);
+  }
+  if (k['shift']||k['+']||k['=']) G.throttle = clamp(G.throttle+dt*0.5,0,1);
+  if (k['control']||k['-']) G.throttle = clamp(G.throttle-dt*0.5,0,1);
+  if (k[' ']) G.speed = Math.max(40, G.speed - dt*55);   // water brake / drag
+
+  const wind = front ? front.wind*(1-G.frontSoft) : 0;
+  G.bank = lerp(G.bank, rollIn*0.85, dt*4);
+  G.pitch = lerp(G.pitch, pitchIn, dt*4);
+  G.heading = (G.heading + G.bank*dt*38 + wind*dt*0.35 + 360) % 360;
+  G.planeX = clamp(G.planeX + G.bank*dt*1.15 + wind*dt*0.006, -1.25, 1.25);
+
+  const targetSpeed = 55 + G.throttle*165 - G.pitch*22;
+  G.speed = lerp(G.speed, targetSpeed, dt*0.7);
+  const stalled = G.speed < G.stallSpeed;
+  G.vy = G.pitch * 26 * G.climb * (G.speed/150) - (stalled ? 30 : 0) + (G.throttle-0.55)*7;
+  G.alt = clamp(G.alt + G.vy*dt, 0, 520);
+  G.fuel -= dt * (0.55 + G.throttle*0.9) * (100/G.fuelMax);
+  G.progress += dt * (G.speed/150) * 0.016;
+  G.scroll += dt * G.speed * 0.055;
+  G.gauge += dt * 0.0045 * (1-G.gaugeSlow) * (1+G.sortieIdx*0.16);
+
+  // rings
+  for (const ring of G.rings){
+    if (!ring.passed && G.progress >= ring.at){
+      ring.passed = true;
+      const dx = Math.abs(G.planeX - ring.off), da = Math.abs(G.alt - ring.alt);
+      if (dx < 0.34*G.ringGrace && da < 62*G.ringGrace){
+        ring.hit = true; G.ringsHit++; G.score += 100; chime(740);
+        say('Ring threaded over ' + currentStage().name + '  (+100)');
+        earnFeat('Thread the Ring');
+        if (G.ringsHit>=5) earnFeat('Five Rings Straight');
+      } else say('Ring missed — the jetty children groan.');
+    }
+  }
+  // water strip landing at stage end
+  if (G.progress >= G.stripAt && !G.landed){
+    if (G.alt < 46 && G.speed < 128*G.landGrace && Math.abs(G.planeX) < 0.55){
+      G.landed = true; thud(); chime(523);
+      const smooth = G.speed < 96 && G.alt < 24;
+      G.score += smooth ? 300 : 160;
+      if (smooth) earnFeat('Greased Landing');
+      finishStage();
+    } else if (G.progress > 1.04){
+      lose('You overshot the ' + currentSortie().to + ' water strip into the logjam.');
+    } else if (G.alt <= 1 && G.speed > 150){
+      lose('Pontoons dug in at ' + Math.round(G.speed) + ' km/h. The Kapuas keeps the plane.');
+    }
+  }
+  if (G.alt <= 0.5 && G.progress < G.stripAt-0.05 && G.vy < -16){
+    if (G.armor>0){ G.armor--; G.alt=40; say('Braced struts saved you from the snag!'); }
+    else lose('Clipped a submerged log at ' + currentStage().name + '.');
+  }
+  if (G.fuel <= 0) lose('Fuel dry over the peat swamp. The river is patient; the gauge is not.');
+  if (G.gauge >= 9.40) lose('The Sintang gauge touched 9.40 m. The pier, the town, the campaign — under water.');
+  G.radioTimer -= dt;
+  if (G.radioTimer<=0){ G.radioTimer = 14; say(RADIO_LINES[G.radioIdx++ % RADIO_LINES.length]); }
+  if (engineOsc){ engineOsc.frequency.value = 52 + G.throttle*68;
+    engineGain.gain.value = G.mode==='flying' ? 0.035+G.throttle*0.03 : 0; }
+}
+function finishStage(){
+  const sortie = currentSortie(), stage = currentStage();
+  if (stage.leg===1){
+    G.stageIdx++; setupStage();
+    say('Stage 2: ' + currentStage().name + ' — ' + sortie.cargo + ' for ' + sortie.to + '.');
+    return;
+  }
+  // sortie delivered
+  G.townsServed.add(sortie.to);
+  let bonus = 400;
+  if (sortie.cargo==='vaccine' && G.icebox) bonus*=2;
+  if (sortie.cargo==='blood' && G.stretcher) bonus*=2;
+  if (sortie.cargo==='midwife' && G.surgical) bonus*=2;
+  if (G.redCross) bonus += 60*G.townsServed.size;
+  G.score += bonus; G.fuel = Math.min(G.fuelMax, G.fuel+42);
+  if (sortie.cargo==='quinine') earnFeat('Quinine Run');
+  if (sortie.cargo==='vaccine') earnFeat('Icebox Intact');
+  if (sortie.cargo==='blood') earnFeat('Blood on Time');
+  if (sortie.cargo==='midwife') earnFeat('Bidan Aboard');
+  if (G.townsServed.size>=6) earnFeat('Six Towns Served');
+  if (G.sortieIdx>=11){ winCampaign(); return; }
+  G.sortieIdx++; G.stageIdx++;
+  // offer 3 refits not yet owned
+  const pool = REFITS.filter(r=>!G.refitsOwned.includes(r.id));
+  const rng = mulberry32(SEED + G.sortieIdx*77);
+  G.refitChoices = [];
+  while (G.refitChoices.length<3 && pool.length){
+    G.refitChoices.push(pool.splice(Math.floor(rng()*pool.length),1)[0]);
+  }
+  G.mode = 'refit';
+}
+function pickRefit(i){
+  const r = G.refitChoices[i]; if (!r) return;
+  r.apply(G); G.refitsOwned.push(r.id);
+  say('Refit fitted: ' + r.name + '. ' + currentSortie().radio);
+  G.mode='flying'; setupStage();
+}
+function winCampaign(){
+  G.mode='win'; earnFeat('Before 9.40 Metres'); earnFeat('Headwater Hero');
+  if (engineGain) engineGain.gain.value=0;
+}
+function lose(msg){
+  if (G.mode!=='flying') return;
+  G.mode='loss'; G.crashMsg=msg; thud();
+  if (engineGain) engineGain.gain.value=0;
+}
+/* ---------------- drawing helpers ----------------------------------- */
+function rr(x,y,w,h,r){ ctx.beginPath(); ctx.roundRect(x,y,w,h,r); }
+function text(str,x,y,size,color,align,weight){
+  ctx.font=(weight||'bold')+' '+size+'px Verdana,Geneva,sans-serif';
+  ctx.textAlign=align||'left'; ctx.textBaseline='middle';
+  ctx.fillStyle=color; ctx.fillText(str,x,y);
+}
+function shadowText(str,x,y,size,color,align){
+  text(str,x+2,y+2,size,'rgba(0,0,0,.55)',align); text(str,x,y,size,color,align);
+}
+/* River centre + half-width at a screen row, pseudo-3D chase view. */
+function riverAt(y, scroll){
+  const horizon = 252;
+  const t = clamp((y-horizon)/(H-horizon), 0, 1);       // 0 far, 1 near
+  const depth = scroll + (1-t)*(1-t)*46;
+  const cx = W/2 + Math.sin(depth*0.16)*210*t + Math.sin(depth*0.045)*120*t - G.planeX*180*t;
+  const half = 26 + t*t*430;
+  return { cx, half, t, depth };
+}
+
+function drawSky(front){
+  const storm = front && front.rain>0.6;
+  const g = ctx.createLinearGradient(0,0,0,300);
+  if (storm){ g.addColorStop(0,'#2c3e46'); g.addColorStop(1,'#6d7f78'); }
+  else if (front && front.fog>0.6){ g.addColorStop(0,'#8a7a5c'); g.addColorStop(1,'#c9b98f'); }
+  else { g.addColorStop(0,'#2e7fc2'); g.addColorStop(0.7,'#8fd0e8'); g.addColorStop(1,'#d8ecd2'); }
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,300);
+  if (!storm){
+    // sun + cumulus towers over the Muller range
+    ctx.fillStyle='rgba(255,244,190,.95)';
+    ctx.beginPath(); ctx.arc(1090,74,34,0,7); ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.92)';
+    for (let i=0;i<7;i++){
+      const cx=90+i*185+Math.sin(i*3.1)*30, cy=118+hashRand(i*7)*34, s=0.42+hashRand(i*13)*0.4;
+      for (let j=0;j<5;j++){ ctx.beginPath();
+        ctx.ellipse(cx+(j-2)*34*s, cy-Math.abs(j-2)*-8*s, 46*s, 22*s, 0, 0, 7); ctx.fill(); }
+    }
+  } else {
+    ctx.fillStyle='rgba(38,50,56,.9)';
+    for (let i=0;i<8;i++){ const cx=40+i*170, cy=44+hashRand(i*5)*40;
+      for (let j=0;j<4;j++){ ctx.beginPath();
+        ctx.ellipse(cx+(j-1.5)*52, cy+j*7, 78, 30, 0, 0, 7); ctx.fill(); } }
+  }
+  // distant blue hills, two ridges
+  for (const [base,amp,col] of [[252,64,'#4a7a68'],[262,38,'#2f5d43']]){
+    ctx.fillStyle=col; ctx.beginPath(); ctx.moveTo(0,base);
+    for (let x=0;x<=W;x+=32){
+      ctx.lineTo(x, base-amp*(0.45+0.55*Math.abs(Math.sin(x*0.006+base))));
+    }
+    ctx.lineTo(W,300); ctx.lineTo(0,300); ctx.closePath(); ctx.fill();
+  }
+}
+
+function drawTerrainAndRiver(front){
+  const horizon=252;
+  // horizontal strips, far to near: forest, sand bank, milky-brown river
+  for (let y=horizon; y<H; y+=7){
+    const r = riverAt(y+7, G.scroll), r2 = riverAt(y, G.scroll);
+    const band = Math.floor(r.depth*1.6)%2;
+    ctx.fillStyle = band ? '#2e6b34' : '#357a3a';
+    ctx.fillRect(0,y,W,8);
+    // peat-swamp clearings
+    ctx.fillStyle='rgba(122,96,52,.35)';
+    if (hashRand(Math.floor(r.depth*1.6)*3)>0.72) ctx.fillRect(hashRand(Math.floor(r.depth))*W, y, 130, 8);
+    // sand banks
+    ctx.fillStyle='#d9bd85';
+    ctx.beginPath();
+    ctx.moveTo(r2.cx-r2.half-16*(0.2+r2.t),y); ctx.lineTo(r2.cx+r2.half+16*(0.2+r2.t),y);
+    ctx.lineTo(r.cx+r.half+16*(0.2+r.t),y+8); ctx.lineTo(r.cx-r.half-16*(0.2+r.t),y+8);
+    ctx.closePath(); ctx.fill();
+    // Kapuas water: milk-coffee brown with current streaks
+    ctx.fillStyle = band ? '#8a6a42' : '#96754a';
+    ctx.beginPath();
+    ctx.moveTo(r2.cx-r2.half,y); ctx.lineTo(r2.cx+r2.half,y);
+    ctx.lineTo(r.cx+r.half,y+8); ctx.lineTo(r.cx-r.half,y+8);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle='rgba(240,226,190,.28)';
+    const streak = (hashRand(Math.floor(r.depth*2.2)*9)-0.5)*r.half*1.2;
+    ctx.fillRect(r.cx+streak, y+2, 26+60*r.t, 2.5);
+  }
+  drawRiverLife();
+}
+function drawRiverLife(){
+  // stilt houses, longboats, trees — placed by depth so they stream past
+  for (let i=0;i<72;i++){
+    const seg = Math.floor(G.scroll*1.6) + i;
+    const depth = seg/1.6;
+    const t = 1-Math.sqrt(clamp((depth-G.scroll)/46,0,1));
+    if (t<=0.02||t>1) continue;
+    const y = 252 + t*(H-252);
+    const r = riverAt(y, G.scroll);
+    const side = hashRand(seg*3.7)>0.5 ? 1 : -1;
+    const kind = hashRand(seg*9.1);
+    const s = 0.25 + t*1.5;
+    if (kind<0.42){ // rainforest tree: trunk + layered canopy
+      const x = r.cx + side*(r.half + 30 + hashRand(seg)*260*t);
+      if (x<-40||x>W+40) continue;
+      ctx.fillStyle='#4a3520'; ctx.fillRect(x-2*s,y-16*s,4*s,16*s);
+      ctx.fillStyle = hashRand(seg*2)>0.5 ? '#1e5226' : '#27632f';
+      for (let j=0;j<3;j++){ ctx.beginPath();
+        ctx.ellipse(x+(j-1)*13*s, y-(26+j*9)*s, (24-j*5)*s, (15-j*3)*s, 0,0,7); ctx.fill(); }
+    } else if (kind<0.68){ // stilt house with zinc roof
+      const x = r.cx + side*(r.half + 26 + hashRand(seg*5)*90*t);
+      if (x<-60||x>W+60) continue;
+      const wdt=44*s, hgt=26*s;
+      ctx.strokeStyle='#5a4028'; ctx.lineWidth=2.4*s;
+      for (const dx of [-0.4,-0.13,0.13,0.4]){
+        ctx.beginPath(); ctx.moveTo(x+dx*wdt,y); ctx.lineTo(x+dx*wdt,y-hgt*0.55); ctx.stroke(); }
+      ctx.fillStyle=['#c96f3b','#3b7ea6','#b8433f','#e0b84f'][seg%4];
+      ctx.fillRect(x-wdt/2,y-hgt*1.15,wdt,hgt*0.62);
+      ctx.fillStyle='#7a4a2c'; ctx.beginPath();
+      ctx.moveTo(x-wdt*0.62,y-hgt*1.15); ctx.lineTo(x,y-hgt*1.62); ctx.lineTo(x+wdt*0.62,y-hgt*1.15);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle='#fff3c4'; ctx.fillRect(x-4*s,y-hgt*1.02,8*s,9*s);
+    } else if (kind<0.84){ // longboat with outboard wake
+      const x = r.cx + (hashRand(seg*6)-0.5)*r.half*1.1;
+      ctx.fillStyle='rgba(255,250,230,.5)';
+      ctx.beginPath(); ctx.moveTo(x,y+16*s); ctx.lineTo(x-9*s,y+34*s); ctx.lineTo(x+9*s,y+34*s);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle='#6e4525'; ctx.beginPath();
+      ctx.ellipse(x,y,7*s,20*s,0,0,7); ctx.fill();
+      ctx.fillStyle='#d94f3d'; ctx.fillRect(x-4*s,y-8*s,8*s,9*s);
+    } else { // log raft
+      const x = r.cx + (hashRand(seg*8)-0.5)*r.half*1.3;
+      ctx.fillStyle='#7d5a34';
+      for (let j=0;j<4;j++) ctx.fillRect(x+(j-1.5)*7*s, y-16*s, 5.5*s, 32*s);
+    }
+  }
+}
+
+/* Target rings + the marked water strip ahead. */
+function projectAhead(atProgress, off, alt){
+  const ahead = atProgress - G.progress;              // stage fraction ahead
+  if (ahead < -0.02 || ahead > 0.42) return null;
+  const t = clamp(1 - ahead/0.42, 0, 1);              // 1 = at the plane
+  const y = 268 + Math.pow(t,1.7)*330 - (alt-120)*0.55*(0.3+t);
+  const r = riverAt(clamp(y,252,H), G.scroll);
+  const x = r.cx + off*(120+300*t) - G.planeX*60*t;
+  return { x, y, scale:0.14+Math.pow(t,1.6)*1.15, t };
+}
+function drawRingsAndStrip(){
+  const sortie = currentSortie();
+  // water strip near stage end: buoy lines + flags + town banner
+  const strip = projectAhead(G.stripAt+0.03, 0, 60);
+  if (strip && G.progress > G.stripAt-0.40){
+    const s = strip.scale;
+    ctx.save(); ctx.translate(strip.x, strip.y);
+    ctx.fillStyle='rgba(20,90,110,.55)';
+    ctx.beginPath();
+    ctx.moveTo(-150*s,60*s); ctx.lineTo(150*s,60*s); ctx.lineTo(46*s,-120*s); ctx.lineTo(-46*s,-120*s);
+    ctx.closePath(); ctx.fill();
+    for (let i=0;i<6;i++){
+      const yy = 55*s - i*34*s, xx = (150 - i*20)*s;
+      for (const sd of [-1,1]){
+        ctx.fillStyle = i%2 ? '#ffcf3f' : '#ff5a3c';
+        ctx.beginPath(); ctx.arc(sd*xx, yy, 9*s, 0, 7); ctx.fill();
+        ctx.strokeStyle='#fff'; ctx.lineWidth=2*s; ctx.stroke();
+      }
+    }
+    ctx.restore();
+    if (s>0.45) shadowText(sortie.to.toUpperCase()+' WATER STRIP', strip.x, strip.y-150*s, Math.max(15,26*s), '#ffffff','center');
+  }
+  // rings, far first
+  const sorted=[...G.rings].sort((a,b)=>b.at-a.at);
+  for (const ring of sorted){
+    if (ring.passed && ring.hit) continue;
+    const p = projectAhead(ring.at, ring.off, ring.alt);
+    if (!p) continue;
+    const R = 64*p.scale;
+    const isNext = !ring.passed && G.rings.find(r=>!r.passed)===ring;
+    ctx.save(); ctx.translate(p.x,p.y);
+    ctx.strokeStyle = ring.passed ? 'rgba(160,160,160,.5)' : (isNext ? '#ffb400' : '#ff7a1a');
+    ctx.lineWidth = Math.max(3, 13*p.scale);
+    ctx.beginPath(); ctx.arc(0,0,R,0,7); ctx.stroke();
+    ctx.strokeStyle='rgba(255,255,255,.9)'; ctx.lineWidth=Math.max(1.5,4*p.scale);
+    ctx.setLineDash([10*p.scale,12*p.scale]);
+    ctx.beginPath(); ctx.arc(0,0,R,0,7); ctx.stroke(); ctx.setLineDash([]);
+    if (isNext && p.scale>0.35){
+      ctx.fillStyle='#ffb400'; ctx.beginPath();
+      ctx.moveTo(0,-R-26*p.scale); ctx.lineTo(-13*p.scale,-R-46*p.scale); ctx.lineTo(13*p.scale,-R-46*p.scale);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+  }
+  if (G.charts){ // annotated charts: dotted line through remaining rings
+    ctx.strokeStyle='rgba(255,255,255,.65)'; ctx.lineWidth=2.5; ctx.setLineDash([3,9]);
+    ctx.beginPath(); let started=false;
+    for (const ring of G.rings){ if (ring.passed) continue;
+      const p=projectAhead(ring.at,ring.off,ring.alt); if(!p) continue;
+      if(!started){ctx.moveTo(p.x,p.y);started=true;} else ctx.lineTo(p.x,p.y); }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+/* The medicine seaplane, chase view: big, detailed, in frame. */
+function drawPlane(cx, cy, scale, bank, pitch, t){
+  ctx.save(); ctx.translate(cx,cy); ctx.rotate(bank*0.55); ctx.scale(scale,scale);
+  const bob = Math.sin(t*2.1)*2.2;
+  ctx.translate(0, bob + pitch*10);
+  // soft shadow ellipse handled by caller; prop blur at the nose (far, up)
+  ctx.fillStyle='rgba(30,30,34,.30)';
+  ctx.beginPath(); ctx.ellipse(0,-118,86,15,0,0,7); ctx.fill();
+  ctx.strokeStyle='rgba(20,20,24,.55)'; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.ellipse(0,-118,86,15,0,0,7); ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,.35)'; ctx.lineWidth=2;
+  const pa = t*46;
+  ctx.beginPath(); ctx.moveTo(Math.cos(pa)*82,-118+Math.sin(pa)*13);
+  ctx.lineTo(-Math.cos(pa)*82,-118-Math.sin(pa)*13); ctx.stroke();
+  // main wing (high wing, red tips, white with red cross)
+  const wingGrad = ctx.createLinearGradient(-235,0,235,0);
+  wingGrad.addColorStop(0,'#c22e2e'); wingGrad.addColorStop(0.14,'#f4f1e6');
+  wingGrad.addColorStop(0.5,'#fffdf2'); wingGrad.addColorStop(0.86,'#f4f1e6');
+  wingGrad.addColorStop(1,'#c22e2e');
+  ctx.fillStyle=wingGrad;
+  ctx.beginPath();
+  ctx.moveTo(-238,-38); ctx.lineTo(-58,-66); ctx.lineTo(58,-66); ctx.lineTo(238,-38);
+  ctx.lineTo(232,-12); ctx.lineTo(58,-34); ctx.lineTo(-58,-34); ctx.lineTo(-232,-12);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle='rgba(90,70,50,.6)'; ctx.lineWidth=2; ctx.stroke();
+  // red crosses on both wings
+  for (const sd of [-1,1]){
+    ctx.fillStyle='#d42b2b';
+    ctx.fillRect(sd*150-7,-52,14,34); ctx.fillRect(sd*150-17,-42,34,14);
+    // aileron line + nav light
+    ctx.strokeStyle='rgba(90,70,50,.5)'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(sd*90,-30); ctx.lineTo(sd*225,-16); ctx.stroke();
+    ctx.fillStyle = sd<0 ? '#ff2b2b' : '#2bff5e';
+    ctx.beginPath(); ctx.arc(sd*236,-26,6.5,0,7); ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.85)';
+    ctx.beginPath(); ctx.arc(sd*236,-28,2.2,0,7); ctx.fill();
+  }
+  // wing struts down to pontoons
+  ctx.strokeStyle='#8a8f96'; ctx.lineWidth=5;
+  for (const sd of [-1,1]){
+    ctx.beginPath(); ctx.moveTo(sd*120,-34); ctx.lineTo(sd*88,66); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sd*44,-40); ctx.lineTo(sd*88,66); ctx.stroke();
+  }
+  // pontoons (floats) with red noses and step
+  for (const sd of [-1,1]){
+    const px = sd*88;
+    const pg = ctx.createLinearGradient(px-17,0,px+17,0);
+    pg.addColorStop(0,'#9aa0a6'); pg.addColorStop(0.5,'#e8ebee'); pg.addColorStop(1,'#7d838a');
+    ctx.fillStyle=pg;
+    ctx.beginPath();
+    ctx.moveTo(px-16,-46); ctx.quadraticCurveTo(px,-66,px+16,-46);
+    ctx.lineTo(px+15,86); ctx.quadraticCurveTo(px,104,px-15,86);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle='rgba(60,60,66,.65)'; ctx.lineWidth=2; ctx.stroke();
+    ctx.fillStyle='#c22e2e'; ctx.fillRect(px-16,-50,32,15);
+    ctx.fillStyle='rgba(70,80,90,.5)'; ctx.fillRect(px-15,34,30,5);
+  }
+  // fuselage: tapered body from nose (up) to tail (down, near camera)
+  const fg = ctx.createLinearGradient(-46,0,46,0);
+  fg.addColorStop(0,'#cfd4d8'); fg.addColorStop(0.42,'#fffdf4');
+  fg.addColorStop(0.58,'#f7f3e4'); fg.addColorStop(1,'#b9bfc5');
+  ctx.fillStyle=fg;
+  ctx.beginPath();
+  ctx.moveTo(0,-126);
+  ctx.bezierCurveTo(34,-118,46,-78,44,-30);
+  ctx.bezierCurveTo(42,28,30,84,15,128);
+  ctx.lineTo(-15,128);
+  ctx.bezierCurveTo(-30,84,-42,28,-44,-30);
+  ctx.bezierCurveTo(-46,-78,-34,-118,0,-126);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle='rgba(90,80,60,.55)'; ctx.lineWidth=2; ctx.stroke();
+  // red cheatline + engine cowling
+  ctx.fillStyle='#c22e2e';
+  ctx.beginPath(); ctx.ellipse(0,-104,31,24,0,0,7); ctx.fill();
+  ctx.fillStyle='#8f1d1d'; ctx.beginPath(); ctx.ellipse(0,-112,17,11,0,0,7); ctx.fill();
+  ctx.fillStyle='#2b2b30'; ctx.beginPath(); ctx.arc(0,-118,6,0,7); ctx.fill();
+  ctx.fillStyle='rgba(194,46,46,.9)';
+  ctx.fillRect(-43,-6,86,9);
+  // cockpit + cabin windows (Bidan Ratna visible as a silhouette)
+  ctx.fillStyle='#17384a';
+  rr(-27,-84,54,30,9); ctx.fill();
+  ctx.fillStyle='rgba(160,220,245,.75)';
+  rr(-23,-80,20,13,5); ctx.fill(); rr(4,-80,19,13,5); ctx.fill();
+  ctx.fillStyle='#17384a';
+  for (let i=0;i<3;i++){ rr(-30,-44+i*26,17,15,4); ctx.fill(); rr(13,-44+i*26,17,15,4); ctx.fill(); }
+  ctx.fillStyle='#f2c79b'; ctx.beginPath(); ctx.arc(21,-12,5.5,0,7); ctx.fill(); // midwife
+  ctx.fillStyle='#7a3b8f'; ctx.beginPath(); ctx.arc(21,-18,6,Math.PI,0); ctx.fill(); // her scarf
+  // registration + red cross on the tail
+  text('PK-KAP',0,66,17,'#274b63','center');
+  ctx.fillStyle='#d42b2b'; ctx.fillRect(-5,82,10,26); ctx.fillRect(-13,90,26,10);
+  // tailplane + fin (nearest the camera)
+  ctx.fillStyle='#f4f1e6';
+  ctx.beginPath();
+  ctx.moveTo(-104,116); ctx.lineTo(-16,100); ctx.lineTo(16,100); ctx.lineTo(104,116);
+  ctx.lineTo(100,134); ctx.lineTo(-100,134); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle='rgba(90,70,50,.6)'; ctx.lineWidth=2; ctx.stroke();
+  ctx.fillStyle='#c22e2e';
+  ctx.beginPath(); ctx.moveTo(-104,116); ctx.lineTo(-78,112); ctx.lineTo(-76,134); ctx.lineTo(-100,134);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(104,116); ctx.lineTo(78,112); ctx.lineTo(76,134); ctx.lineTo(100,134);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#e8e2d0';
+  ctx.beginPath(); ctx.moveTo(-7,128); ctx.lineTo(0,74); ctx.lineTo(9,128); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle='rgba(90,70,50,.6)'; ctx.stroke();
+  // tail beacon
+  if (Math.sin(t*6)>0.4){ ctx.fillStyle='#ff3b30';
+    ctx.beginPath(); ctx.arc(0,128,5,0,7); ctx.fill(); }
+  ctx.restore();
+}
+
+/* Lit instrument panel across the bottom of the chase view. */
+function drawGauge(x,y,r,label,value,frac,unit,color){
+  ctx.fillStyle='#10161c'; ctx.beginPath(); ctx.arc(x,y,r,0,7); ctx.fill();
+  ctx.strokeStyle='#5a6a72'; ctx.lineWidth=3; ctx.stroke();
+  for (let i=0;i<=10;i++){
+    const a = Math.PI*0.75 + i/10*Math.PI*1.5;
+    ctx.strokeStyle = i>=8 ? '#ff5a4a' : '#cfe3d8'; ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(x+Math.cos(a)*(r-7), y+Math.sin(a)*(r-7));
+    ctx.lineTo(x+Math.cos(a)*(r-14), y+Math.sin(a)*(r-14)); ctx.stroke();
+  }
+  const na = Math.PI*0.75 + clamp(frac,0,1)*Math.PI*1.5;
+  ctx.strokeStyle=color||'#ffb400'; ctx.lineWidth=3.5;
+  ctx.beginPath(); ctx.moveTo(x,y);
+  ctx.lineTo(x+Math.cos(na)*(r-12), y+Math.sin(na)*(r-12)); ctx.stroke();
+  ctx.fillStyle='#e8e2d0'; ctx.beginPath(); ctx.arc(x,y,4.5,0,7); ctx.fill();
+  text(label,x,y+r-13,11,'#9fb8a8','center');
+  text(value,x,y+16,15,'#ffffff','center');
+  if (unit) text(unit,x,y+30,9,'#9fb8a8','center');
+}
+function drawPanel(){
+  const y0 = 604;
+  const g = ctx.createLinearGradient(0,y0,0,H);
+  g.addColorStop(0,'#232d33'); g.addColorStop(1,'#0d1318');
+  ctx.fillStyle=g; ctx.fillRect(0,y0,W,H-y0);
+  ctx.fillStyle='#ffb400'; ctx.fillRect(0,y0,W,3);
+  const rpm = 900 + G.throttle*1500;
+  drawGauge(120,662,48,'ALT m',String(Math.round(G.alt)),G.alt/520,'','#7ee0ff');
+  drawGauge(250,662,48,'SPD km/h',String(Math.round(G.speed)),G.speed/240,'','#ffb400');
+  drawGauge(380,662,48,'RPM',String(Math.round(rpm/10)*10),rpm/2600,'','#ff8a5a');
+  drawGauge(900,662,48,'FUEL %',String(Math.max(0,Math.round(G.fuel/G.fuelMax*100))),G.fuel/G.fuelMax,'',G.fuel<22?'#ff5a4a':'#8aff7a');
+  // compass strip
+  rr(500,626,280,52,8); ctx.fillStyle='#10161c'; ctx.fill();
+  ctx.strokeStyle='#5a6a72'; ctx.lineWidth=2; ctx.stroke();
+  const dirs=['N','NE','E','SE','S','SW','W','NW'];
+  for (let i=-4;i<=4;i++){
+    const deg = ((Math.round(G.heading/45)+i)%8+8)%8;
+    const x = 640 + i*34 - ((G.heading%45)/45)*34;
+    if (x<512||x>768) continue;
+    text(dirs[deg],x,646,i===0?22:16,i===0?'#ffb400':'#cfe3d8','center');
+    text(String(deg*45).padStart(3,'0'),x,668,10,'#9fb8a8','center');
+  }
+  ctx.fillStyle='#ff5a4a'; ctx.beginPath();
+  ctx.moveTo(640,622); ctx.lineTo(632,610); ctx.lineTo(648,610); ctx.closePath(); ctx.fill();
+  text('HDG '+String(Math.round(G.heading)).padStart(3,'0')+'°',640,700,17,'#ffffff','center');
+  // throttle lever
+  rr(1010,624,26,84,6); ctx.fillStyle='#10161c'; ctx.fill();
+  ctx.strokeStyle='#5a6a72'; ctx.stroke();
+  ctx.fillStyle='#ffb400'; rr(1004,624+(1-G.throttle)*72,38,14,5); ctx.fill();
+  text('THR',1023,700,11,'#9fb8a8','center');
+  // cargo placard
+  const cargo = cargoOf(currentSortie());
+  rr(1070,622,186,86,8); ctx.fillStyle='#18222a'; ctx.fill();
+  ctx.strokeStyle=cargo.color; ctx.lineWidth=2; ctx.stroke();
+  text('CARGO',1163,640,11,'#9fb8a8','center');
+  text(cargo.label,1163,664,24,cargo.color,'center');
+  text(cargo.kg+' kg → '+currentSortie().to,1163,692,13,'#ffffff','center');
+  // warning lamps
+  const stall = G.speed < G.stallSpeed;
+  const lamps=[['STALL',stall,'#ff5a4a'],['FUEL',G.fuel<22,'#ffb400'],
+               ['GAUGE',G.gauge>8.6,'#ff5a4a'],['RADIO',true,'#8aff7a']];
+  // lamp row above panel, left side
+  lamps.forEach(([label,on,col],i)=>{
+    const x=28+i*92;
+    rr(x,566,84,28,6);
+    ctx.fillStyle = on ? col : 'rgba(16,22,28,.75)'; ctx.fill();
+    ctx.strokeStyle='rgba(255,255,255,.5)'; ctx.lineWidth=1.5; ctx.stroke();
+    text(label,x+42,581,13,on?'#10161c':'#7d8f86','center');
+  });
+}
+
+/* Big readable HUD: ALT / SPD / HDG + sortie, gauge, score. */
+function drawHUD(){
+  const sortie=currentSortie(), stage=currentStage(), front=currentFront();
+  const boxes=[
+    ['ALT', Math.round(G.alt)+' m'],
+    ['SPD', Math.round(G.speed)+' km/h'],
+    ['HDG', String(Math.round(G.heading)).padStart(3,'0')+'°'],
+  ];
+  boxes.forEach(([label,val],i)=>{
+    const x=24+i*196;
+    rr(x,18,182,74,10); ctx.fillStyle='rgba(8,20,24,.82)'; ctx.fill();
+    ctx.strokeStyle='#ffb400'; ctx.lineWidth=2.5; ctx.stroke();
+    text(label,x+16,42,17,'#ffb400','left');
+    text(val,x+16,72,36,'#ffffff','left');
+  });
+  // sortie / stage banner, top centre-right
+  rr(622,18,392,74,10); ctx.fillStyle='rgba(8,20,24,.82)'; ctx.fill();
+  ctx.strokeStyle='#7ee0ff'; ctx.lineWidth=2.5; ctx.stroke();
+  text('SORTIE '+sortie.n+'/12 · STAGE '+stage.n+'/24',640,40,18,'#7ee0ff','left');
+  text(sortie.from+' → '+sortie.to+' · '+stage.name,640,68,14.5,'#ffffff','left');
+  // score + rings
+  rr(1030,18,226,74,10); ctx.fillStyle='rgba(8,20,24,.82)'; ctx.fill();
+  ctx.strokeStyle='#8aff7a'; ctx.lineWidth=2.5; ctx.stroke();
+  text('SCORE '+G.score,1046,40,20,'#8aff7a','left');
+  text('RINGS '+G.ringsHit+'/'+G.ringsTotal+' · FEATS '+G.featsEarned.size+'/20',1046,68,15,'#ffffff','left');
+  // Sintang flood gauge, right edge vertical
+  const gx=1206, gy=152, gh=376;
+  rr(gx-8,gy-52,66,gh+92,10); ctx.fillStyle='rgba(8,20,24,.82)'; ctx.fill();
+  ctx.strokeStyle='#ff5a4a'; ctx.lineWidth=2.5; ctx.stroke();
+  text('SINTANG',gx+25,gy-40,11,'#ff8a7a','center');
+  text('GAUGE',gx+25,gy-26,11,'#ff8a7a','center');
+  text('MAX 9.40',gx+25,gy-12,11,'#ff5a4a','center');
+  const frac = clamp((G.gauge-5.5)/(9.40-5.5),0,1);
+  ctx.fillStyle='#26333a'; ctx.fillRect(gx+6,gy,26,gh);
+  const wg = ctx.createLinearGradient(0,gy+gh,0,gy);
+  wg.addColorStop(0,'#2e7fc2'); wg.addColorStop(0.75,'#ffb400'); wg.addColorStop(1,'#ff3b30');
+  ctx.fillStyle=wg; ctx.fillRect(gx+6,gy+gh*(1-frac),26,gh*frac);
+  for (const m of [6,7,8,9,9.40]){
+    const yy = gy+gh*(1-clamp((m-5.5)/3.9,0,1));
+    ctx.strokeStyle='#fff'; ctx.lineWidth=m===9.40?3:1.5;
+    ctx.beginPath(); ctx.moveTo(gx+2,yy); ctx.lineTo(gx+36,yy); ctx.stroke();
+    if (m!==9.40) text(String(m),gx+45,yy,10,'#cfe3d8','center');
+  }
+  text(G.gauge.toFixed(2)+' m',gx+25,gy+gh+22,15,'#ffffff','center');
+  // stage progress bar + front tag
+  rr(24,104,560,20,9); ctx.fillStyle='rgba(8,20,24,.75)'; ctx.fill();
+  ctx.fillStyle='#ffb400'; rr(27,107,554*clamp(G.progress,0,1),14,7); ctx.fill();
+  rr(24,128,470,26,7); ctx.fillStyle='rgba(8,20,24,.78)'; ctx.fill();
+  text('RIVER STAGE '+(front?('· '+front.name+' · wind '+front.wind+' kt'):'· clear monsoon break'),
+       36,142,15,'#ffffff','left');
+  // radio / message line
+  if (G.messageTimer>0 && G.message){
+    rr(404,540,652,34,8); ctx.fillStyle='rgba(8,20,24,.85)'; ctx.fill();
+    ctx.strokeStyle='#8aff7a'; ctx.lineWidth=1.5; ctx.stroke();
+    text('📻 '+G.message,730,558,15,'#d8ffd0','center');
+  }
+  if (G.paused) shadowText('PAUSED — P to resume',640,330,44,'#ffffff','center');
+}
+
+function drawWeather(front, t){
+  if (!front) return;
+  const soft = 1-G.frontSoft;
+  if (front.rain>0){
+    ctx.strokeStyle='rgba(200,225,245,.55)'; ctx.lineWidth=2;
+    const n = Math.floor(165*front.rain*soft);
+    ctx.beginPath();
+    for (let i=0;i<n;i++){
+      const x = (hashRand(i*3.3)*W + t*260*(0.5+hashRand(i)))%(W+80)-40;
+      const y = (hashRand(i*7.7)*H + t*900*(0.6+hashRand(i*2)))%(H+40)-20;
+      ctx.moveTo(x,y); ctx.lineTo(x-9,y+26);
+    }
+    ctx.stroke();
+  }
+  if (front.fog>0){
+    ctx.fillStyle='rgba(214,198,160,'+(0.34*front.fog*soft)+')';
+    ctx.fillRect(0,180,W,340);
+    ctx.fillStyle='rgba(230,218,188,'+(0.22*front.fog*soft)+')';
+    for (let i=0;i<5;i++){ ctx.beginPath();
+      ctx.ellipse(180+i*260+Math.sin(t*0.4+i)*40, 330+hashRand(i)*130, 260, 38, 0,0,7); ctx.fill(); }
+  }
+  if (front.lightning && Math.sin(t*1.7)>0.965){
+    ctx.fillStyle='rgba(240,246,255,.38)'; ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle='#ffffff'; ctx.lineWidth=4; ctx.beginPath();
+    let x=920+hashRand(Math.floor(t*2))*160, y=30; ctx.moveTo(x,y);
+    for (let i=0;i<6;i++){ x+=(hashRand(i+Math.floor(t*2))-0.5)*70; y+=44; ctx.lineTo(x,y); }
+    ctx.stroke();
+  }
+}
+function drawFlying(){
+  const front = currentFront();
+  drawSky(front);
+  drawTerrainAndRiver(front);
+  drawRingsAndStrip();
+  // plane shadow on the water, shrinking with altitude
+  const px = W/2 + G.planeX*300;
+  const py = 452 - clamp(G.alt,0,520)*0.34 + G.pitch*16;
+  const r = riverAt(600,G.scroll);
+  ctx.fillStyle='rgba(20,30,20,.35)';
+  ctx.beginPath();
+  ctx.ellipse(px, 592, 150-clamp(G.alt,0,400)*0.18, 20, 0, 0, 7); ctx.fill();
+  drawPlane(px, py, 1.02, G.bank, G.pitch, G.t);
+  drawWeather(front, G.t);
+  drawHUD();
+  drawPanel();
+}
+
+/* Title screen: Kapuas map with the 6 towns + campaign numbers. */
+function drawTitle(){
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#0d2f26'); g.addColorStop(1,'#071a14');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // jungle texture dots
+  for (let i=0;i<80;i++){
+    ctx.fillStyle = i%2 ? 'rgba(46,107,52,.5)' : 'rgba(30,82,38,.5)';
+    ctx.beginPath(); ctx.arc(hashRand(i*3)*W, hashRand(i*7)*H, 9+hashRand(i)*20, 0, 7); ctx.fill();
+  }
+  // the Kapuas river sweeping across the map
+  ctx.strokeStyle='#8a6a42'; ctx.lineWidth=54; ctx.lineCap='round';
+  ctx.beginPath();
+  const pts=[[60,600],[270,500],[420,560],[560,430],[720,470],[860,330],[1010,350],[1210,180]];
+  ctx.moveTo(pts[0][0],pts[0][1]);
+  for (let i=1;i<pts.length-1;i++){
+    const mx=(pts[i][0]+pts[i+1][0])/2, my=(pts[i][1]+pts[i+1][1])/2;
+    ctx.quadraticCurveTo(pts[i][0],pts[i][1],mx,my);
+  }
+  ctx.stroke();
+  ctx.strokeStyle='rgba(240,226,190,.35)'; ctx.lineWidth=5; ctx.setLineDash([26,30]);
+  ctx.stroke(); ctx.setLineDash([]);
+  // towns along the river
+  const townXY=[[140,566],[330,512],[505,438],[700,478],[905,352],[1128,262]];
+  const labelOff=[[-6,-54],[0,-54],[0,-54],[0,-54],[0,-54],[-30,54]];
+  TOWNS.forEach((town,i)=>{
+    const [x,y]=townXY[i];
+    ctx.fillStyle='#ffb400'; ctx.beginPath(); ctx.arc(x,y,13,0,7); ctx.fill();
+    ctx.strokeStyle='#fff'; ctx.lineWidth=3; ctx.stroke();
+    ctx.fillStyle='#d42b2b'; ctx.fillRect(x-2.5,y-8,5,16); ctx.fillRect(x-8,y-2.5,16,5);
+    const lx=x+labelOff[i][0], ly=y+labelOff[i][1];
+    rr(lx-72,ly-21,144,42,7); ctx.fillStyle='rgba(8,20,24,.88)'; ctx.fill();
+    ctx.strokeStyle='#ffb400'; ctx.lineWidth=1.5; ctx.stroke();
+    text(town.name.toUpperCase(),lx,ly-7,17,'#ffffff','center');
+    text('km '+town.km+' · pop '+town.pop.toLocaleString('en-US'),lx,ly+12,11.5,'#ffe9b0','center');
+  });
+  text('SUNGAI KAPUAS · KALIMANTAN BARAT · 1979',640,52,19,'#8aff7a','center');
+  shadowText('KAPUAS MEDIC 1979',640,112,76,'#ffffff','center');
+  shadowText('12 sorties · 24 river stages · 4 monsoon fronts · 18 refits · 20 feats · 6 named Kapuas towns',
+             640,162,21,'#ffd23f','center');
+  shadowText('Fly quinine, vaccine, blood and Bidan Ratna upriver before the Sintang flood gauge hits 9.40 m.',
+             640,196,19,'#d8f3e2','center');
+  drawPlane(640,300,0.5,Math.sin(G.t*0.8)*0.12,0,G.t);
+  // controls strip
+  rr(240,486,800,92,12); ctx.fillStyle='rgba(8,20,24,.88)'; ctx.fill();
+  ctx.strokeStyle='#7ee0ff'; ctx.lineWidth=2; ctx.stroke();
+  text('W A S D / arrows — pitch & roll      SHIFT / CTRL — throttle      SPACE — water brake',640,512,17,'#ffffff','center');
+  text('Mouse steers too. Thread the orange rings, then land slow & low on the buoyed water strip.',640,538,16,'#cfe3d8','center');
+  text('Between sorties pick 1 of 3 refits. P pause · R restart stage. Do not let the gauge reach 9.40 m.',640,562,16,'#cfe3d8','center');
+  // start button
+  const pulse = 0.5+0.5*Math.sin(G.t*3.4);
+  rr(425,594,430,58,12); ctx.fillStyle = pulse>0.5 ? '#d42b2b' : '#b82323'; ctx.fill();
+  ctx.strokeStyle='#ffffff'; ctx.lineWidth=3; ctx.stroke();
+  text('▶  START SORTIE 1 — TAYAN → MELIAU',640,624,19,'#ffffff','center');
+}
+
+/* Refit hangar: 3 choices up front, all 18 refits + 20 feats listed. */
+function drawRefit(){
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#2a2118'); g.addColorStop(1,'#14100b');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // hangar ribs + warm lamps
+  ctx.strokeStyle='rgba(190,150,90,.35)'; ctx.lineWidth=7;
+  for (let i=0;i<6;i++){ ctx.beginPath();
+    ctx.arc(640,760,300+i*105,Math.PI*1.12,Math.PI*1.88); ctx.stroke(); }
+  for (let i=0;i<5;i++){
+    const x=170+i*235;
+    ctx.fillStyle='rgba(255,190,80,.16)';
+    ctx.beginPath(); ctx.moveTo(x,138); ctx.lineTo(x-95,330); ctx.lineTo(x+95,330); ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#ffcf7a'; ctx.beginPath(); ctx.arc(x,138,9,0,7); ctx.fill();
+  }
+  shadowText('REFIT HANGAR — '+currentSortie().from.toUpperCase()+' JETTY',640,52,40,'#ffffff','center');
+  shadowText('Sortie '+(G.sortieIdx)+' delivered. Gauge '+G.gauge.toFixed(2)+' m of 9.40 · Score '+G.score+
+             ' · Next: '+currentSortie().from+' → '+currentSortie().to+' ('+cargoOf(currentSortie()).label+')',
+             640,92,18,'#ffd23f','center');
+  shadowText('Patient: '+currentSortie().patient,640,120,17,'#d8f3e2','center');
+  drawPlane(640,214,0.46,0,0,G.t);
+  // three choice cards
+  G.refitChoices.forEach((r,i)=>{
+    const x=90+i*390;
+    rr(x,300,350,170,14); ctx.fillStyle='rgba(24,32,26,.96)'; ctx.fill();
+    ctx.strokeStyle='#ffb400'; ctx.lineWidth=3; ctx.stroke();
+    ctx.fillStyle='#ffb400'; ctx.beginPath(); ctx.arc(x+38,340,21,0,7); ctx.fill();
+    text(String(i+1),x+38,341,24,'#14100b','center');
+    text(r.name,x+72,340,22,'#ffffff','left');
+    // wrap desc
+    const words=r.desc.split(' '); let line='', ly=384;
+    for (const w of words){
+      if ((line+' '+w).length>34){ text(line,x+28,ly,17,'#cfe3d8','left'); ly+=26; line=w; }
+      else line=line?line+' '+w:w;
+    }
+    text(line,x+28,ly,17,'#cfe3d8','left');
+    text('Fitted at the jetty before sortie '+(G.sortieIdx+1)+' — permanent.',x+28,424,13.5,'#9fb8a8','left');
+    text('press '+(i+1)+' or click',x+28,448,14,'#8aff7a','left');
+  });
+  // full 18-refit roster + 20 feats, two columns
+  rr(60,492,740,208,12); ctx.fillStyle='rgba(8,20,24,.88)'; ctx.fill();
+  ctx.strokeStyle='#5a6a72'; ctx.lineWidth=2; ctx.stroke();
+  text('ALL 18 REFITS',84,518,16,'#ffb400','left');
+  REFITS.forEach((r,i)=>{
+    const col=Math.floor(i/6), row=i%6;
+    const owned=G.refitsOwned.includes(r.id);
+    text((owned?'✓ ':'· ')+r.name, 84+col*248, 548+row*25, 14.5, owned?'#8aff7a':'#cfe3d8','left');
+  });
+  rr(824,492,396,208,12); ctx.fillStyle='rgba(8,20,24,.88)'; ctx.fill();
+  ctx.strokeStyle='#5a6a72'; ctx.stroke();
+  text('FEATS '+G.featsEarned.size+'/20',848,518,16,'#ffb400','left');
+  FEATS.forEach((f,i)=>{
+    const col=Math.floor(i/10), row=i%10;
+    const got=G.featsEarned.has(f);
+    text((got?'★ ':'☆ ')+f, 848+col*196, 540+row*15.5, 11.5, got?'#ffd23f':'#7d8f86','left');
+  });
+}
+
+function drawEnd(win){
+  const front = win ? null : FRONTS[3];
+  drawSky(front); drawTerrainAndRiver(front);
+  ctx.fillStyle = win ? 'rgba(8,40,26,.55)' : 'rgba(30,10,8,.62)';
+  ctx.fillRect(0,0,W,H);
+  drawPlane(640,300,0.8,win?Math.sin(G.t*1.4)*0.18:0.5,win?0:0.4,G.t);
+  shadowText(win?'THE GAUGE HELD AT '+G.gauge.toFixed(2)+' m':'THE RIVER WINS THIS TIME',
+             640,96,48,'#ffffff','center');
+  shadowText(win?'All 12 sorties flown. Six Kapuas towns served before 9.40 m.'
+                :G.crashMsg, 640,146,20,'#ffd23f','center');
+  rr(390,452,500,168,14); ctx.fillStyle='rgba(8,20,24,.92)'; ctx.fill();
+  ctx.strokeStyle='#ffb400'; ctx.lineWidth=2.5; ctx.stroke();
+  text('FINAL SCORE   '+G.score,640,490,30,'#8aff7a','center');
+  text('Rings '+G.ringsHit+'/'+G.ringsTotal+' · Feats '+G.featsEarned.size+'/20 · Refits '+G.refitsOwned.length+'/18',
+       640,532,18,'#ffffff','center');
+  text('Towns served: '+([...G.townsServed].join(', ')||'none yet'),640,564,16,'#cfe3d8','center');
+  text('ENTER or click — back to the map',640,598,16,'#ffd23f','center');
+}
+
+/* ---------------- screenshot staging (deterministic) ---------------- */
+function stageShot(name){
+  G.t = 4.25; G.scroll = 18.4;
+  if (name==='title'){ G.mode='title'; return; }
+  if (name==='refit'){
+    G.sortieIdx=4; G.stageIdx=8; G.score=4850; G.gauge=7.62;
+    G.refitsOwned=['tank','flaps','radio','lamp'];
+    G.refitChoices=[REFITS[4],REFITS[7],REFITS[13]];
+    G.featsEarned=new Set(FEATS.slice(0,9));
+    G.mode='refit'; return;
+  }
+  // cover + storm: mid-flight, ring ahead, instruments lit
+  G.mode='flying';
+  if (name==='storm'){
+    G.sortieIdx=10; G.stageIdx=21;        // Front IV, Sintang -> Putussibau
+    G.alt=86; G.speed=121; G.heading=38; G.throttle=0.62;
+    G.gauge=8.94; G.fuel=46; G.score=8920; G.ringsHit=31; G.ringsTotal=38;
+    G.featsEarned=new Set(FEATS.slice(0,14));
+    setupStage(); G.progress=0.78; G.rings.forEach(r=>{r.passed=true;r.hit=true;});          // water strip ahead in the rain
+    G.alt=86; G.speed=121; G.heading=38; G.bank=-0.22; G.pitch=0.1;
+    G.planeX=-0.42; G.message='Sintang Tower: Petir Sintang overhead — strip buoys lit, bring Bidan Ratna in.';
+    G.messageTimer=99;
+  } else { // cover
+    G.sortieIdx=2; G.stageIdx=5;           // Sanggau -> Sekadau, vaccine
+    G.gauge=6.84; G.fuel=78; G.score=3240; G.ringsHit=11; G.ringsTotal=14;
+    G.featsEarned=new Set(FEATS.slice(0,6));
+    setupStage(); G.progress=0.30;
+    G.alt=168; G.speed=158; G.heading=64; G.throttle=0.74;
+    G.bank=0.17; G.pitch=0.12; G.planeX=0.08;
+    // earlier rings already threaded; next ring dead ahead, big in frame
+    G.rings.forEach((r,i)=>{
+      if (i<2){ r.passed=true; r.hit=true; }
+      else if (i===2){ r.at=G.progress+0.105; r.off=0.62; r.alt=232; }
+      else if (i===3){ r.at=G.progress+0.24; r.off=-0.38; r.alt=226; }
+      else { r.at=G.progress+0.40+i*0.08; }
+    });
+    G.message='Sintang Tower: vaccine icebox aboard — Sekadau school line is waiting.';
+    G.messageTimer=99;
+  }
+}
+
+/* ---------------- main loop ----------------------------------------- */
+let lastTs = 0;
+function frame(ts){
+  const dt = Math.min(0.05, (ts-lastTs)/1000 || 0.016);
+  lastTs = ts;
+  if (!SHOT){
+    G.t += dt;
+    if (G.messageTimer>0) G.messageTimer -= dt;
+    if (G.mode==='flying' && !G.paused) updateFlight(dt);
+    if (G.mode==='title'||G.mode==='refit'||G.mode==='win'||G.mode==='loss') G.scroll += dt*1.2;
+  }
+  if (G.mode==='title') drawTitle();
+  else if (G.mode==='flying') drawFlying();
+  else if (G.mode==='refit') drawRefit();
+  else if (G.mode==='win') drawEnd(true);
+  else if (G.mode==='loss') drawEnd(false);
+  requestAnimationFrame(frame);
+}
+if (SHOT) stageShot(SHOT);
+else { G.mode='title'; }
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
